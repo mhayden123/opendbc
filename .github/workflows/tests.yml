@@ -46,7 +46,8 @@ jobs:
       run: |
         cd opendbc_repo
         export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
-        uv sync --all-extras --inexact || (sleep 300 && uv sync --all-extras --inexact)
+        # --all-groups: comma-car-segments lives in the 'testing' dependency group (same flags as setup.sh)
+        uv sync --all-extras --all-groups --inexact || (sleep 300 && uv sync --all-extras --all-groups --inexact)
         source "$UV_PROJECT_ENVIRONMENT/bin/activate"
         uv lock --check
         lefthook run test
@@ -142,15 +143,17 @@ jobs:
     - uses: actions/checkout@v7
       with:
         path: opendbc_repo
-    - name: Sync opendbc dependencies
-      run: |
-        cd opendbc_repo
-        export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
-        uv sync --all-extras --inexact || (sleep 300 && uv sync --all-extras --inexact)
+    # Build BEFORE syncing opendbc's deps: the sync can swap the venv's interpreter (uv-managed CPython), whose
+    # pyconfig.h then clashes with msgq's _POSIX_C_SOURCE under -Werror. Same order as the ./test.sh job above.
     - name: Build host openpilot
       run: |
         source .venv/bin/activate
         scons -j$(python -c 'import os; print(os.cpu_count() or 1)') openpilot/common/ openpilot/cereal/ openpilot/selfdrive/pandad/ openpilot/sunnypilot/ msgq_repo/ opendbc_repo
+    - name: Sync opendbc dependencies
+      run: |
+        cd opendbc_repo
+        export UV_PROJECT_ENVIRONMENT="$GITHUB_WORKSPACE/.venv"
+        uv sync --all-extras --all-groups --inexact || (sleep 300 && uv sync --all-extras --all-groups --inexact)
     - name: Cache test routes
       id: routes-cache
       uses: actions/cache@v6
