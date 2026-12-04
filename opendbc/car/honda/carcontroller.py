@@ -496,7 +496,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     }
 
   def update(self, CC, CC_SP, CS, now_nanos):
-    MadsCarController.update(self, self.CP, CC, CC_SP)
+    MadsCarController.update_mads(self, self.CP, CC, CC_SP)
     gas_pedal_force = 0.0
     actuators = CC.actuators
     hud_control = CC.hudControl
@@ -1244,7 +1244,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                 self.windfactor = max(self.windfactor, self.windfactor_before_brake)
               else:
                 self.windfactor_before_brake = self.windfactor
-            can_sends.extend(GasInterceptorCarController.update(self, CC, CS, gas * self.gasfactor, brake, wind_brake, self.packer, self.frame))
+            can_sends.extend(GasInterceptorCarController.update_gas_interceptor(self, CC, CS, gas * self.gasfactor, brake, wind_brake,
+                                                                                self.packer, self.frame))
             self.gasint_nolearn_ticks = max(0, self.gasint_nolearn_ticks - 1)
 
           # during a driver-gas override the wire now carries the pedal mirror set above, so
@@ -1404,8 +1405,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                                                      CS.scm_ambient_light, self.CP, bus=self.CAN.camera))
 
     # Intelligent Cruise Button Management
-    can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CC_SP, CS, self.packer, self.frame,
-                                                                       self.last_button_frame, self.CAN))
+    can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame,
+                                                                            self.last_button_frame, self.CAN))
 
     new_actuators = actuators.as_builder()
     new_actuators.torque = self.last_torque

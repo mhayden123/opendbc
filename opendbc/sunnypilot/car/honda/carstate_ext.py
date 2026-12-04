@@ -14,11 +14,13 @@ from opendbc.car.common.conversions import Conversions as CV
 
 
 class CarStateExt:
+  is_metric: bool  # set by the Honda CarState this mixes into
+
   def __init__(self, CP, CP_SP):
     self.CP = CP
     self.CP_SP = CP_SP
 
-  def update(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
+  def update_ext(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
 
