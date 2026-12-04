@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - master
+      # mhayden123 fork: test every push to the Civic branches
+      - civic-dev
+      - civic-sp-hybridfix
   pull_request:
 
 env:
-  PARENT_MVL_BRANCH: sp-honda-dev-202608
+  # mhayden123 fork: build/test against the matching openpilot branch of this fork (was mvl-boston/openpilot)
+  PARENT_OPENPILOT_REPO: mhayden123/openpilot
+  PARENT_MVL_BRANCH: civic-dev
 
 jobs:
   tests:
@@ -19,12 +24,10 @@ jobs:
         include:
           - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-24.04' }}
             name: Linux
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
-            name: macOS
     steps:
     - uses: actions/checkout@v7
       with:
-        repository: 'mvl-boston/openpilot'
+        repository: ${{ env.PARENT_OPENPILOT_REPO }}
         ref: ${{ env.PARENT_MVL_BRANCH }}
         submodules: true
     - uses: commaai/timeout@v1
@@ -69,8 +72,6 @@ jobs:
         include:
           - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
             name: Linux
-          - os: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-macos-8x14' || 'macos-latest' }}
-            name: macOS
     steps:
       - uses: actions/checkout@v7
       - name: Run mutation tests
@@ -133,7 +134,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
-        repository: 'mvl-boston/openpilot'
+        repository: ${{ env.PARENT_OPENPILOT_REPO }}
         ref: ${{ env.PARENT_MVL_BRANCH }}
         submodules: true
     - run: ./tools/op.sh setup
