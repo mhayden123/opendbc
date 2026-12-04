@@ -125,7 +125,10 @@ jobs:
 
   test_models:
     name: test models
-    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-latest' }}
+    # mhayden123 fork: pinned to 24.04 like the ./test.sh job. These jobs build host openpilot, and on
+    # ubuntu-latest (= 26.04) the newer system headers redefine _POSIX_C_SOURCE before Python's pyconfig.h,
+    # which fails msgq's nanobind bindings under -Werror.
+    runs-on: ${{ github.repository == 'commaai/opendbc' && 'namespace-profile-amd64-8x16' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
@@ -143,8 +146,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         path: opendbc_repo
-    # Build BEFORE syncing opendbc's deps: the sync can swap the venv's interpreter (uv-managed CPython), whose
-    # pyconfig.h then clashes with msgq's _POSIX_C_SOURCE under -Werror. Same order as the ./test.sh job above.
+    # Same order as the ./test.sh job: build host openpilot with openpilot's own env, then add opendbc's deps.
     - name: Build host openpilot
       run: |
         source .venv/bin/activate
