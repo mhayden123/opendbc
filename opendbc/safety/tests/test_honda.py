@@ -902,6 +902,16 @@ class TestHondaBoschRadarlessLongSafety(common.LongitudinalAccelSafetyTest, Hond
         self.assertFalse(self._tx(msg), msg=aeb_signals)
       self.assertTrue(self._tx(self._accel_msg(0)))
 
+  def test_computer_brake_assist_not_blocked(self):
+    # Radarless hybrids (e.g. 2025+ Civic Hybrid) set COMPUTER_BRAKE_ASSIST whenever openpilot brakes (hondacan.py).
+    # The safety must accept that bit, or every braking ACC_CONTROL frame would be silently dropped.
+    for controls_allowed in [True, False]:
+      self.safety.set_controls_allowed(controls_allowed)
+      for accel in (0, -1.0):
+        values = {"ACCEL_COMMAND": accel, "COMPUTER_BRAKE_ASSIST": 1}
+        msg = self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
+        self.assertEqual(controls_allowed or accel == 0, self._tx(msg), msg=(controls_allowed, accel))
+
   # Longitudinal doesn't need to send buttons
   def test_spam_cancel_safety_check(self):
     pass
