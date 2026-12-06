@@ -1380,7 +1380,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       # COUNTER_2 trails the packer's COUNTER (frame//20 % 4) by one. TODO: do we need the - 1 trail?
       dl = self.dash_lane
       can_sends.append(lane_path.create_lkas_hud_2(self.packer, self.CAN.lkas, (self.frame // 20 - 1) % 4,
-                                                   dl.reach, dl.lane_cross, dl.left_line, dl.right_line))
+                                                   dl.reach, dl.lane_cross, dl.left_line, dl.right_line, dl.lane_width_raw))
 
     # Radarless + CAN FD: when stock LKAS is active, the touch-steering-wheel timer/nag eventually forces an ACC
     # disengagement (on CAN FD it shows up as a brake tap from the VSA). Disable LKAS automatically and block the

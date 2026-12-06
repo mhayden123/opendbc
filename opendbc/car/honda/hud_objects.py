@@ -364,9 +364,10 @@ class HudObjectAuthor:
     if lead.status:
       in_use.add(lead_id)
 
-    # CAN FD only: scale the lateral by the lane-gain correction at the lead's distance so the marker
-    # tracks the lane rendering (LAT_SCALE was tuned against the radarless, flatter lane gain law)
-    lat_scale = LAT_SCALE * (lane_path.curve_boost(lead.dRel) if canfd else 1.0)
+    # scale the lateral by the lane-gain correction at the lead's distance so the marker tracks the lane rendering
+    # (LAT_SCALE was tuned against the original radarless lane gain law, before its far-field boost)
+    boost = lane_path.curve_boost(lead.dRel) if canfd else float(lane_path.radarless_boost(lead.dRel))
+    lat_scale = LAT_SCALE * boost
     d_rel, y_rel = self._smoother.update(lead.dRel, lat_scale * lead.yRel, lead.vRel, lead_id, now)
 
     # extra distinct leadsV3 entries only render where the camera provides no cars to forward
