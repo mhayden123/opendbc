@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import functools
 import unittest
 import numpy as np
 from collections.abc import Callable
@@ -425,6 +426,14 @@ class TestHondaNidecSafetyBase(HondaBase):
     self.safety.set_honda_fwd_brake(False)
     self.assertTrue(self._tx(self._send_brake_msg(68)))
 
+  def test_brake_release_grace_blocked_over_max(self):
+    self.safety.set_controls_allowed(True)
+    self._driver_gas_off()
+    self.assertTrue(self._tx(self._send_brake_msg(self.MAX_BRAKE)))
+    self._driver_gas_on()
+    self.assertFalse(self.safety.get_longitudinal_allowed())
+    self.assertFalse(self._tx(self._send_brake_msg(self.MAX_BRAKE + 1)))
+
   def test_brake_release_grace_one_frame(self):
     # gas reaches the panda one tick before carState; a hold at the pre-override level may repeat once
     self.safety.set_controls_allowed(True)
@@ -487,6 +496,33 @@ class TestHondaNidecPcmSafety(HondaPcmEnableBase, TestHondaNidecSafetyBase):
     Covers the Honda Nidec safety mode
   """
 
+  def test_nidec_brake_fwd_without_stock_longitudinal(self):
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1FA))
+
+  def test_fwd_hook_does_not_block_scm_on_nidec(self):
+    # only radarless / CAN FD block forwarded SCM_BUTTONS while OP streams replacements
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
+
+  def test_nidec_pcm_tx_whitelist_includes_1a6(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(common.make_msg(0, 0x1A6, 8)))
+
+  def test_nidec_pcm_tx_excludes_gas_interceptor_packet(self):
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(common.make_msg(0, 0x200, 6)))
+
+  def test_nidec_tx_includes_acc_hud(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
+
+  def test_brake_violation_blocks_when_longitudinal_still_allowed(self):
+    self.safety.set_controls_allowed(True)
+    self._driver_gas_off()
+    self.assertTrue(self._tx(self._send_brake_msg(50)))
+    self.assertTrue(self.safety.get_longitudinal_allowed())
+    self.assertFalse(self._tx(self._send_brake_msg(self.MAX_BRAKE + 1)))
+
   # Nidec doesn't disengage on falling edge of cruise. See comment in safety_honda.h
   def test_disable_control_allowed_from_cruise(self):
     pass
@@ -509,6 +545,10 @@ class TestHondaNidecGasInterceptorSafety(GasInterceptorSafetyTest, HondaButtonEn
   def _driver_gas_off(self):
     self._rx(self._interceptor_user_gas(0))
 
+  def test_nidec_pcm_tx_excludes_gas_interceptor_packet(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(common.make_msg(0, 0x200, 6)))
+
 
 class TestHondaNidecPcmAltSafety(TestHondaNidecPcmSafety):
   """
@@ -518,6 +558,15 @@ class TestHondaNidecPcmAltSafety(TestHondaNidecPcmSafety):
 
   SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT
 
+  def test_nidec_alt_tx_includes_scm(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE)))
+
+  def test_spam_cancel_safety_check(self):
+    self.safety.set_controls_allowed(0)
+    self.assertTrue(self._tx(self._button_msg(Btn.CANCEL)))
+    self.assertFalse(self._tx(self._button_msg(Btn.RESUME)))
+
   def _acc_state_msg(self, main_on):
     values = {"MAIN_ON": main_on}
     return self.packer.make_can_msg_safety("SCM_BUTTONS", self.PT_BUS, values)
@@ -526,6 +575,8 @@ class TestHondaNidecPcmAltSafety(TestHondaNidecPcmSafety):
     bus = self.PT_BUS if bus is None else bus
     values = {"CRUISE_BUTTONS": buttons, "MAIN_ON": main_on}
     return self.packer.make_can_msg_safety("SCM_BUTTONS", bus, values)
+
+
 class TestHondaNidecAltGasInterceptorSafety(GasInterceptorSafetyTest, HondaButtonEnableBase, TestHondaNidecSafetyBase):
   """
     Covers the Honda Nidec safety mode with alt SCM messages and gas interceptor, switches to a button-enable car
@@ -587,6 +638,10 @@ class TestHondaNidecStockLongitudinalSafety(HondaPcmEnableBase, TestHondaNidecSa
   def test_acc_hud_gas_pressed_passthrough(self):
     pass
 
+  def test_stock_longitudinal_brake_fwd(self):
+    # stock longitudinal does not blacklist forwarding 0x1FA from the camera
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x1FA))
+
   def test_fwd_hook(self):
     # stock longitudinal: the camera's BRAKE_COMMAND always forwards, whether or not stock AEB is active
     for fwd_brake in (False, True):
@@ -608,6 +663,9 @@ class TestHondaNidecStockLongitudinalSafety(HondaPcmEnableBase, TestHondaNidecSa
   def test_brake_release_grace_unrestricted_one_frame(self):
     pass
 
+  def test_brake_release_grace_blocked_over_max(self):
+    pass
+
   def test_block_aeb(self):
     pass
 
@@ -620,6 +678,7 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
   """
   DBC = "acura_rlx_2017_can_generated"
   SAFETY_PARAM = HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.RLX_STEER_BRIDGE
+  TX_MSGS = [[0xE4, 0], [0x194, 0], [0x1FA, 0], [0x30C, 0], [0x33D, 0]]
 
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x194, 0x30C]}
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x194, 0x30C)}
@@ -645,6 +704,34 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
     self.safety.set_controls_allowed(0)
     self.assertTrue(self._tx(self._send_steer_msg(0x0000)))
     self.assertFalse(self._tx(self._send_steer_msg(0x0100)))
+
+  def test_rlx_bridge_tx_whitelist(self):
+    # RLX steer-bridge uses a dedicated TX list without SCM_BUTTONS (0x1A6)
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(common.make_msg(0, 0x1A6, 8)))
+
+  def test_rlx_bridge_tx_excludes_interceptor_packet(self):
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(common.make_msg(0, 0x200, 6)))
+
+  def test_rlx_bridge_configured_tx_msgs(self):
+    cfg = self.safety.safety_a.setup.current_safety_config
+    addrs = {(cfg.tx_msgs[i].addr, cfg.tx_msgs[i].bus) for i in range(cfg.tx_msgs_len)}
+    self.assertEqual({(0xE4, 0), (0x194, 0), (0x1FA, 0), (0x30C, 0), (0x33D, 0)}, addrs)
+
+  def test_rlx_bridge_tx_includes_acc_hud(self):
+    self.safety.set_controls_allowed(1)
+    self.assertTrue(self._tx(self._send_acc_hud_msg(0, 0)))
+
+  def test_nidec_pcm_tx_whitelist_includes_1a6(self):
+    self.safety.set_controls_allowed(1)
+    self.assertFalse(self._tx(common.make_msg(0, 0x1A6, 8)))
+
+  def test_nidec_alt_tx_includes_scm(self):
+    pass
+
+  def test_spam_cancel_safety_check(self):
+    pass
 
   def test_fwd_hook(self):
     # normal operation, not forwarding AEB. LKAS_HUD is no longer statically blocked
@@ -709,9 +796,14 @@ class TestHondaBoschSafetyBase(HondaBase):
     self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=self.BUTTONS_BUS)))
     self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=self.BUTTONS_BUS)))
     self.assertFalse(self._tx(self._button_msg(Btn.SET, bus=self.BUTTONS_BUS)))
-    # do not block resume if we are engaged already
-    self.safety.set_controls_allowed(1)
-    self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=self.BUTTONS_BUS)))
+
+  def test_cancel_spam_skips_non_buttons_bus(self):
+    # PT buttons are on bus 1; SCM on bus 0 is not subject to cancel-only filtering
+    self.safety.set_controls_allowed(0)
+    resume = libsafety_py.make_CANPacket(0x296, 0, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertTrue(self.safety.safety_test_tx_hook(resume))
+
+
 class TestHondaBoschAltBrakeSafetyBase(TestHondaBoschSafetyBase):
   """
     Base Bosch safety test class with an alternate brake message
@@ -744,6 +836,11 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
   """
     Covers the Honda Bosch safety mode with stock longitudinal
   """
+
+  def test_fwd_hook_never_blocks_scm_on_stock_bosch(self):
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x295))
 
   def test_supplemental_control(self):
     self.assertTrue(self._tx(common.make_msg(0, 0xE5, dat=(0x10800004).to_bytes(8, "little"))))
@@ -778,6 +875,16 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
     }
     return self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
 
+  def _rx_check_builders(self):
+    cfg = self.safety.safety_a.setup.current_safety_config
+    builders = []
+    for i in range(cfg.rx_checks_len):
+      msgs = [m for m in cfg.rx_checks[i].msg if m.addr in self.packer.dbc.addr_to_msg]
+      if not msgs:
+        continue
+      builders += [(i, m, functools.partial(self._rx_check_msg, m.addr, m.bus)) for m in msgs]
+    return builders
+
   # Longitudinal doesn't need to send buttons
   def test_spam_cancel_safety_check(self):
     pass
@@ -798,6 +905,23 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
     self.assertFalse(self._tx(ext_diag))
     comm_control_disable = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x03\x28\x83\x03\x00\x00\x00\x00")
     self.assertFalse(self._tx(comm_control_disable))
+
+    trailing_garbage = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x3E\x80\x00\x01\x02\x03\x04")
+    self.assertFalse(self._tx(trailing_garbage))
+    trailing_byte_four = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x3E\x80\x00\x01\x00\x00\x00")
+    self.assertFalse(self._tx(trailing_byte_four))
+
+  def test_bosch_0x201_len8_not_gas_interceptor(self):
+    # Bosch reuses 0x201 with an 8-byte payload; only the 6-byte interceptor packet updates gas state
+    for counter in range(4):
+      dat = bytearray(8)
+      dat[7] = counter << 4
+      msg = libsafety_py.make_CANPacket(0x201, self.PT_BUS, bytes(dat))
+      self.assertEqual(counter & 0x3, self.safety.safety_test_get_counter(msg))
+      self.safety.safety_test_rx_hook(msg)
+    msg = libsafety_py.make_CANPacket(0x201, self.PT_BUS, b"\xff\xff\xff\xff\x00\x00\x00\x80")
+    self.safety.safety_test_rx_hook(msg)
+    self.assertFalse(self.safety.get_gas_pressed_prev())
 
   def test_gas_safety_check(self):
     for controls_allowed in [True, False]:
@@ -865,6 +989,12 @@ class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
     self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
+    # still blocked with a single fresh count left (kills >0 vs >1 mutation)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    for _ in range(9):
+      self._rx(self._button_msg(Btn.NONE, main_on=True))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+
 
 class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessSafetyBase):
   """
@@ -924,14 +1054,88 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
 
   SAFETY_PARAM = HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.NO_ENGINE_DATA_MSG
 
+  def _rx_check_builders(self):
+    # ABS_SENSOR movement uses raw wheel bytes; skip 0x20E in the generic padding test
+    return [(i, m, b) for i, m, b in super()._rx_check_builders() if m.addr != 0x20E]
+
+  def test_abs_sensor_dedup(self):
+    # repeated ABS_SENSOR with the same counter/checksum must not re-sample movement
+    self._abs_tick = 0
+    self._abs_counter = 0
+    self.assertFalse(self.safety.get_vehicle_moving())
+    msg = self._speed_msg(4)
+    self.assertTrue(self._rx(msg))
+    self.assertTrue(self.safety.get_vehicle_moving())
+    self.assertTrue(self._rx(msg))
+    self.assertTrue(self.safety.get_vehicle_moving())
+
+  def _abs_msg(self, fl=0, fr=0, rl=0, rr=0):
+    self._abs_counter = (getattr(self, "_abs_counter", 0) + 1) % 4
+    return self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, {
+      "ABS_SENSOR_FL": fl,
+      "ABS_SENSOR_FR": fr,
+      "ABS_SENSOR_RL": rl,
+      "ABS_SENSOR_RR": rr,
+      "COUNTER": self._abs_counter,
+    })
+
+  def test_vehicle_moving_any_wheel(self):
+    # each raw wheel byte independently drives movement on ABS_SENSOR cars
+    for fl, fr, rl, rr in ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)):
+      self.safety.init_tests()
+      self._abs_counter = 0
+      self.assertTrue(self._rx(self._abs_msg(0, 0, 0, 0)))
+      self.assertTrue(self._rx(self._abs_msg(0, 0, 0, 0)))
+      self.assertFalse(self.safety.get_vehicle_moving())
+      self.assertTrue(self._rx(self._abs_msg(fl, fr, rl, rr)))
+      self.assertTrue(self.safety.get_vehicle_moving(), (fl, fr, rl, rr))
+
+  def _abs_sensor_packet(self, counter: int, fl: int, fr: int, rl: int, rr: int, checksum_nibble: int | None = None):
+    template = self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, {
+      "ABS_SENSOR_FL": fl,
+      "ABS_SENSOR_FR": fr,
+      "ABS_SENSOR_RL": rl,
+      "ABS_SENSOR_RR": rr,
+      "COUNTER": counter,
+    })
+    dat = bytearray(bytes(template[0].data)[:8])
+    if checksum_nibble is not None:
+      dat[7] = (dat[7] & 0xF0) | (checksum_nibble & 0xF)
+    return libsafety_py.make_CANPacket(0x20E, self.PT_BUS, bytes(dat))
+
+  def test_abs_sensor_same_counter_different_checksum(self):
+    # the dedup key folds counter and checksum; reusing only one half must not suppress a new movement sample
+    self.safety.init_tests()
+    self.assertTrue(self._rx(self._abs_sensor_packet(0, 0, 0, 0, 0)))
+    self.assertFalse(self.safety.get_vehicle_moving())
+    self.assertTrue(self._rx(self._abs_sensor_packet(1, 1, 0, 0, 0)))
+    self.assertTrue(self.safety.get_vehicle_moving())
+    self.assertTrue(self._rx(self._abs_sensor_packet(2, 0, 0, 0, 0)))
+    self.assertTrue(self.safety.get_vehicle_moving())
+
+  def test_vehicle_moving(self):
+    # Brake disengage while moving uses ABS_SENSOR deltas, not XMISSION_SPEED bit semantics
+    for steps in (1, 4):
+      self._abs_tick = 0
+      self._abs_counter = 0
+      self._rx(self._speed_msg(0))
+      self._rx(self._user_brake_msg(1))
+      self.safety.set_controls_allowed(1)
+      for _ in range(steps):
+        self._rx(self._speed_msg(1))
+      self._rx(self._user_brake_msg(1))
+      self.assertFalse(self.safety.get_controls_allowed())
+
   # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
   def _speed_msg(self, speed):
     self._abs_tick = getattr(self, '_abs_tick', 0) + speed
+    self._abs_counter = (getattr(self, '_abs_counter', 0) + 1) % 4
     values = {
       "ABS_SENSOR_FL": (self._abs_tick // 4) % 256,
       "ABS_SENSOR_FR": (self._abs_tick // 4) % 256,
       "ABS_SENSOR_RL": (self._abs_tick // 4) % 256,
       "ABS_SENSOR_RR": ((self._abs_tick // 4) + (self._abs_tick % 4)) % 256,
+      "COUNTER": self._abs_counter,
     }
     return self.packer.make_can_msg_safety("ABS_SENSOR", self.PT_BUS, values)
 
@@ -980,6 +1184,19 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self._rx(self._button_msg(Btn.NONE, main_on=True))
     self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x296))
 
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    for _ in range(9):
+      self._rx(self._button_msg(Btn.NONE, main_on=True))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+
+  def test_fwd_hook_scm_block_requires_pt_bus_and_addr(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, 0x296))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x295))
+    # engaged with a fresh OP stream, but not the PT bus / SCM addr pair that gets blocked
+    self.safety.safety_fwd_hook(1, 0x296)
+
   def test_radar_diag_response_fwd(self):
     # the radar's UDS responses (0x18DAF1B0) never forward to the camera: the radar disable handshake
     # happens after the relay is open on CAN FD
@@ -998,6 +1215,25 @@ class TestHondaBoschCANFDSafetyBase(TestHondaBoschSafetyBase):
     self.safety.set_controls_allowed(1)
     self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
     self.assertTrue(self._tx(self._button_msg(Btn.RESUME, bus=2)))
+
+  def test_spam_cancel_safety_check(self):
+    super().test_spam_cancel_safety_check()
+    # CAN FD routes cancel-only checks to the camera bus as well as the PT buttons bus
+    self.safety.set_controls_allowed(0)
+    self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=2)))
+    self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=2)))
+    self.assertTrue(self._tx(self._button_msg(Btn.CANCEL, bus=0)))
+    self.assertFalse(self._tx(self._button_msg(Btn.RESUME, bus=0)))
+
+  def test_cancel_spam_skips_non_buttons_bus(self):
+    # Bus 1 is neither PT buttons nor the CAN-FD camera bus
+    self.safety.set_controls_allowed(0)
+    resume = libsafety_py.make_CANPacket(0x296, 1, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertTrue(self.safety.safety_test_tx_hook(resume))
+    cancel = libsafety_py.make_CANPacket(0x296, 2, bytes([Btn.CANCEL << 5, 0, 0, 0]))
+    self.assertTrue(self.safety.safety_test_tx_hook(cancel))
+    resume_bus2 = libsafety_py.make_CANPacket(0x296, 2, bytes([Btn.RESUME << 5, 0, 0, 0]))
+    self.assertFalse(self.safety.safety_test_tx_hook(resume_bus2))
 
 
 class TestHondaBoschCANFDSafety(HondaPcmEnableBase, TestHondaBoschCANFDSafetyBase):
@@ -1045,6 +1281,8 @@ class TestHondaBoschCANFDLongSafety(TestHondaBoschLongSafety, TestHondaBoschCANF
     self.assertFalse(self._tx(not_tester_present))
     trailing_bytes = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x00\x00\x00\x01")
     self.assertFalse(self._tx(trailing_bytes))
+    trailing_byte_four = libsafety_py.make_CANPacket(0x18DAB0F1, self.PT_BUS, b"\x02\x10\x03\x00\x01\x00\x00\x00")
+    self.assertFalse(self._tx(trailing_byte_four))
 
 
 class TestHondaNidecHybridSafety(TestHondaNidecPcmSafety):

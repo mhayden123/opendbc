@@ -213,7 +213,7 @@ class CarState(CarStateBase, CarStateExt):
     # Log non-critical stock ACC/LKAS faults if Nidec (camera) or longitudinal CANFD alt-brake
     if not (self.CP.flags & HondaFlags.BOSCH):
       # RLX: the stock LKAS camera is on the steer bus; the bridge panda relays its LKAS_HUD onto the powertrain bus
-      lkas_hud_cp = cp if self.CP.carFingerprint == CAR.ACURA_RLX_HYBRID else cp_cam
+      lkas_hud_cp = cp if self.CP.carFingerprint == CAR.ACURA_RLX_PRE_MMR else cp_cam
       ret.carFaultedNonCritical = bool(cp_cam.vl["ACC_HUD"]["ACC_PROBLEM"] or lkas_hud_cp.vl["LKAS_HUD"]["LKAS_PROBLEM"])
 
     ret.espDisabled = cp.vl["VSA_STATUS"]["ESP_DISABLED"] != 0
@@ -321,7 +321,7 @@ class CarState(CarStateBase, CarStateExt):
         self.car_gas = cp.vl["GAS_PEDAL"]["CAR_GAS"]
       else:
         self.car_gas_available = False
-    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD):
+    if self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD) or self.CP.carFingerprint == CAR.ACURA_RLX:
       self.lkas_hud = cp_cam.vl["LKAS_HUD"]
     if self.CP.flags & HondaFlags.BOSCH_CANFD:
       # The radar emits low-rate "tick reference" messages that keep running even while the radar's
@@ -415,7 +415,7 @@ class CarState(CarStateBase, CarStateExt):
     # Optional on Nidec: some platforms send GAS_PEDAL (0x13C) instead of GAS_PEDAL_2 (0x130).
     # Register before lazy vl access so missing messages do not count against canValid.
     pt_messages = [("GAS_PEDAL_2", math.nan), ("GAS_PEDAL", math.nan)]
-    if CP.carFingerprint == CAR.ACURA_RLX_HYBRID:
+    if CP.carFingerprint == CAR.ACURA_RLX_PRE_MMR:
       # the bridged stock camera LKAS_HUD must stay alive on the powertrain bus
       pt_messages.append(("LKAS_HUD", 10))
     cam_messages = []
