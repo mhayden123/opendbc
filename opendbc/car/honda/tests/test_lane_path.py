@@ -119,6 +119,69 @@ class TestLanePathGain(unittest.TestCase):
     assert dl.offsets == lane_path.encode_lane_path(*_lane_xy(-2.0), canfd=True)
 
 
+def curved_model(center_y0, k, width=3.3):
+  """Fake modelV2 whose lane center bends: y = center_y0 + k * x**2 (m, +right)."""
+  m = model_at(0.0, width=width)
+  for ll in m.laneLines:
+    ll.y = [y + center_y0 + k * xi ** 2 for xi, y in zip(ll.x, ll.y, strict=True)]
+  return m
+
+
+def _center_m(offsets):
+  """Radarless raw offsets -> lane-center lateral (m, +right as in modelV2)."""
+  return -np.asarray(offsets, dtype=float) / lane_path.GAIN_RADARLESS
+
+
+class TestTurnStraightening(unittest.TestCase):
+  def test_bend_scale_ramp(self):
+    lo, hi = lane_path.DASH_TURN_FLAT_ANGLE_LO, lane_path.DASH_TURN_FLAT_ANGLE_HI
+    for a in (0.0, lo, -lo):
+      assert lane_path.turn_bend_scale(a) == 1.0
+    for a in (hi, -hi, 400.0, -400.0):
+      assert lane_path.turn_bend_scale(a) == 0.0
+    mid = (lo + hi) / 2
+    assert math.isclose(lane_path.turn_bend_scale(mid), 0.5)
+    assert lane_path.turn_bend_scale(mid) == lane_path.turn_bend_scale(-mid)
+    angles = np.linspace(0.0, 2 * hi, 50)
+    assert np.all(np.diff([lane_path.turn_bend_scale(a) for a in angles]) <= 0)
+
+  def test_small_angle_leaves_path_unchanged(self):
+    m = curved_model(0.3, 0.002)
+    straight = lane_path.LanePathFitter().update(m, 8.0, 0.0, steer_deg=0.0)
+    at_lo = lane_path.LanePathFitter().update(m, 8.0, 0.0, steer_deg=-lane_path.DASH_TURN_FLAT_ANGLE_LO)
+    assert at_lo.offsets == straight.offsets
+    x, y = m.laneLines[1].x, [(a + b) / 2 for a, b in zip(m.laneLines[1].y, m.laneLines[2].y, strict=True)]
+    assert straight.offsets == lane_path.encode_lane_path(x, y)
+
+  def test_tight_turn_draws_straight_from_near_offset(self):
+    # right turn (wheel negative), lane bending right, car 0.3 m left of center: drawn flat at the 2 m offset
+    m = curved_model(0.3, 0.004)
+    dl = lane_path.LanePathFitter().update(m, 5.0, 0.0, steer_deg=-lane_path.DASH_TURN_FLAT_ANGLE_HI)
+    near = 0.3 + 0.004 * lane_path.D_NEAR ** 2
+    assert np.allclose(_center_m(dl.offsets), near, atol=0.6 / lane_path.GAIN_RADARLESS.min())
+
+  def test_partial_turn_scales_bend(self):
+    m = curved_model(-0.2, -0.003)  # left turn, car right of center
+    lo, hi = lane_path.DASH_TURN_FLAT_ANGLE_LO, lane_path.DASH_TURN_FLAT_ANGLE_HI
+    full = _center_m(lane_path.LanePathFitter().update(m, 6.0, 0.0, steer_deg=0.0).offsets)
+    half = _center_m(lane_path.LanePathFitter().update(m, 6.0, 0.0, steer_deg=(lo + hi) / 2).offsets)
+    y0 = -0.2 - 0.003 * lane_path.D_NEAR ** 2
+    tol = 1.0 / lane_path.GAIN_RADARLESS.min()  # one raw count
+    assert np.allclose(half - y0, 0.5 * (full - y0), atol=tol)
+
+  def test_drift_onto_line_still_shown(self):
+    # the 2 m offset (where the car sits in the lane) is never straightened away
+    m = curved_model(-1.6, 0.004)  # car 1.6 m right of center, i.e. on the right line
+    dl = lane_path.LanePathFitter().update(m, 5.0, 0.0, steer_deg=-200.0)
+    assert math.isclose(_center_m(dl.offsets)[0], -1.6 + 0.004 * lane_path.D_NEAR ** 2, abs_tol=0.1)
+
+  def test_canfd_not_straightened(self):
+    m = curved_model(0.3, 0.004)
+    a = lane_path.LanePathFitter().update(m, 5.0, 0.0, canfd=True, steer_deg=0.0)
+    b = lane_path.LanePathFitter().update(m, 5.0, 0.0, canfd=True, steer_deg=-200.0)
+    assert a.offsets == b.offsets
+
+
 def _lkas_hud_2_width(msg):
   """Decode LANE_WIDTH from a packed LKAS_HUD_2 (addr, dat, bus)."""
   dbc = DBC("honda_bosch_radarless_generated")

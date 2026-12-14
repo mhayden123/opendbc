@@ -1342,7 +1342,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
       lead = leads[0]
       lead_d = lead.dRel if lead.status else 0.0  # extend the lane out to the lead (0 = no lead)
       canfd = bool(self.CP.flags & HondaFlags.BOSCH_CANFD)
-      self.dash_lane = self.lane_path_fitter.update(self.model, CS.out.vEgo, lead_d, canfd)
+      self.dash_lane = self.lane_path_fitter.update(self.model, CS.out.vEgo, lead_d, canfd, CS.out.steeringAngleDeg)
       # Important: same mux for lane_path and hud_objects. Lane display freezes if muxes don't match.
       if self.CP.flags & HondaFlags.BOSCH_CANFD:
         # self.radar_mux advances one step per 50Hz tick (above), so the mux sweep stays contiguous

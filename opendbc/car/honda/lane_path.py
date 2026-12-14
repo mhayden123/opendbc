@@ -96,6 +96,17 @@ DASH_PATH_FULL_LEN_SPEED = 27.0  # m/s for full draw length
 DASH_PATH_LEAD_FULL_DIST = 70.0  # m lead distance for full draw length
 DASH_PATH_MIN_REACH = 0.15       # min draw fraction (short stub when stopped / low speed)
 
+# Radarless: straighten the drawn lane as the wheel winds up. In tight turns the stock camera's path barely bends
+# within its drawn length, while the model's lane does: our outer line then swept across the car's straight-ahead
+# track ~17-20 m out, which the dash shows as the car sitting on that line (2025 Civic Hybrid, 362 turns from
+# December 2026 drives, |wheel| >= 45 deg: right turns 69% of our drawn frames vs the camera's 13%, left 54% vs 29%).
+# Scaling the path's bend (each offset minus the 2 m one) by 1 at <= LO, 0 at >= HI, linear between, gives 16% / 27% on
+# the same frames and follows the camera's turn path to within ~0.3 m out to 25 m (47 turns from October 2026, not used
+# to pick LO/HI: 6% / 6% vs the camera's 4% / 22%). The 2 m offset is kept, so drifting onto a line still shows.
+# LO is ~5 m/s^2 of lateral acceleration at 25 m/s, so highway curves keep the full bend.
+DASH_TURN_FLAT_ANGLE_LO = 20.0   # deg steering wheel: full model bend up to here
+DASH_TURN_FLAT_ANGLE_HI = 90.0   # deg: drawn straight from here
+
 
 def _encode(lat, canfd: bool):
   # lane-center lateral (m, +right as in modelV2) at each LOOKAHEAD -> raw offsets; stock offsets are +left,
@@ -212,6 +223,21 @@ def measure_lane_width(x, yl, yr):
   return width if LANE_WIDTH_M_MIN <= width <= LANE_WIDTH_M_MAX else None
 
 
+def turn_bend_scale(steer_deg: float) -> float:
+  """Share of the model's lane bend to draw at this steering-wheel angle (deg, either sign): 1 -> 0 over LO..HI."""
+  ramp = (abs(steer_deg) - DASH_TURN_FLAT_ANGLE_LO) / (DASH_TURN_FLAT_ANGLE_HI - DASH_TURN_FLAT_ANGLE_LO)
+  return 1.0 - min(max(ramp, 0.0), 1.0)
+
+
+def straighten_in_turn(x, y, steer_deg: float):
+  """Lane center y (m) with its bend beyond D_NEAR scaled by turn_bend_scale(steer_deg); the D_NEAR offset is kept."""
+  s = turn_bend_scale(steer_deg)
+  if s >= 1.0:
+    return y
+  y0 = float(np.interp(D_NEAR, x, y))
+  return y0 + s * (np.asarray(y, dtype=float) - y0)
+
+
 def select_lane_render(model, prev_left, prev_right, lane_width=LANE_WIDTH_M_DEFAULT):
   """Dash lane-center (x, y arrays) + which ego lines to draw + this frame's width measurement (m, None unless
   both lines are trusted and at least LANE_WIDTH_MIN_PROB), from per-side model confidence. `model` = modelV2;
@@ -285,8 +311,9 @@ class LanePathFitter:
       self._displayed = self._displayed + np.clip(target - self._displayed, -SLEW_MAX_STEP, SLEW_MAX_STEP)
     return [int(v) for v in np.round(self._displayed)]
 
-  def update(self, model, v_ego, lead_d, canfd: bool = False) -> DashLane:
-    """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` lead distance m (0 = none). Returns a DashLane.
+  def update(self, model, v_ego, lead_d, canfd: bool = False, steer_deg: float = 0.0) -> DashLane:
+    """`model` = modelV2 (None when invalid); `v_ego` m/s; `lead_d` lead distance m (0 = none); `steer_deg` steering-wheel
+    angle (radarless: straightens the drawn lane in tight turns, see DASH_TURN_FLAT_ANGLE_LO). Returns a DashLane.
     Returns blank when the model is missing/invalid, no ego line is confident, or the reach rounds to zero.
     Reach is the drawn length based on speed and lead distance. We don't show full reach as at low speeds because
     the model's lane lines tend to be less accurate/confident on busy non-highway streets."""
@@ -305,6 +332,8 @@ class LanePathFitter:
     if round(reach * LANE_LENGTH_MAX_VALUE) <= 0:
       self._displayed = None
       return self._blank()
+    if not canfd:  # measured against the radarless camera only; CAN FD keeps the stock radar's law as fitted
+      y = straighten_in_turn(x, y, steer_deg)
     return DashLane(self._slew(encode_lane_path(x, y, canfd)), reach, left_on, right_on, v_ego=v_ego,
                     lane_width=self._width, lane_width_raw=self._width_raw)
 
