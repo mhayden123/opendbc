@@ -1079,7 +1079,7 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
       "COUNTER": self._abs_counter,
     })
 
-  def test_vehicle_moving_any_wheel(self):
+  def test_vehicle_moving_any_wheel_counted(self):
     # each raw wheel byte independently drives movement on ABS_SENSOR cars
     for fl, fr, rl, rr in ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)):
       self.safety.init_tests()
@@ -1113,7 +1113,7 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
     self.assertTrue(self._rx(self._abs_sensor_packet(2, 0, 0, 0, 0)))
     self.assertTrue(self.safety.get_vehicle_moving())
 
-  def test_vehicle_moving(self):
+  def test_vehicle_moving_brake_disengage(self):
     # Brake disengage while moving uses ABS_SENSOR deltas, not XMISSION_SPEED bit semantics
     for steps in (1, 4):
       self._abs_tick = 0
